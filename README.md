@@ -69,6 +69,10 @@ bash scripts/start-bank-integration.sh
 
 ## 行内与行外
 
+行内登录后，进入 **评估器 → 规则评估**，搜索 **贷款审批前征信核验**。个人空间和每个团队空间首次加载评估器列表时，都会获得一份已发布、已启用的自建规则 v1，可以直接加入测评任务。团队可以独立修改、停用或归档自己的规则。再次登录会保留这些操作。此过程使用现有评估器表，无需手工执行初始化 SQL。
+
+这条规则适用于一条样本对应一笔贷款申请的场景。它按 Trace 中的调用序号（`sequence`）检查首次 `credit_inquiry` 是否早于全部 `approve_loan` 或 `request_human_review`。缺少查询、缺少决策或次序颠倒时得 0 分，次序正确时得 1 分。报告中的证据指向实际工具调用。使用其他工具名的智能体，可以在本团队创建草稿、调整工具名并发布新版本。[规则定义](src/agentgate/evaluator/rule/loan-credit-before-decision.json)
+
 默认使用 SQLite/Celery 行外联调；已有 BJS 配置仍使用独立调度进程，不启动 Redis/Celery Worker，已有 MySQL 配置不会被覆盖，也不会初始化本地专项数据。行外目录使用本地 `localAgentDirectory` 和 `local` 令牌；行内使用配置的网关与真实会话令牌。行内部署不使用本地初始化脚本，应按机构环境配置数据库、调度和网关。贷款测试使用 `test-policy-v1`、合成客户，不连接生产征信或放款系统。
 
 ## 目录与验证

@@ -7,7 +7,7 @@ from threading import BoundedSemaphore
 from time import perf_counter
 from typing import Annotated, Any, NoReturn, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agentgate.application import (
@@ -382,10 +382,16 @@ def _summary(detail: EvaluatorDetail) -> EvaluatorSummary:
 
 @router.get("")
 def list_evaluators(
+    request: Request,
     dependencies: Dependencies,
     include_disabled: bool = False,
 ) -> list[EvaluatorSummary]:
     try:
+        # Bank and embedded clients send their session token and selected space, including
+        # the empty team ID for personal space. External clients omit these identity headers.
+        session_token = request.headers.get("token", "").strip()
+        if session_token and session_token != "local" and "X-Team-Id" in request.headers:
+            dependencies.evaluators.ensure_bank_credit_rule()
         return [
             _summary(_detail(evaluator, dependencies))
             for evaluator in dependencies.evaluators.list_evaluators(

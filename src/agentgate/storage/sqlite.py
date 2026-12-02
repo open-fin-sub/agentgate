@@ -49,6 +49,7 @@ from agentgate.storage.evaluator_groups import (
     validate_group_draft,
     validate_group_publications,
     validate_identity_update,
+    validate_initial_publication,
 )
 
 TABLE_PREFIX = "agentgate_"
@@ -935,6 +936,18 @@ class SQLiteRepository:
                     canonical_json(evaluator),
                 ),
             )
+
+    def ensure_published_evaluator(self, evaluator: Evaluator, published: EvaluatorSpec) -> None:
+        validate_initial_publication(evaluator, published)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            stored = _read_evaluator(db, evaluator.id)
+            if stored is not None:
+                if stored.user_team_id != evaluator.user_team_id:
+                    raise ValueError("Evaluator identity belongs to another team")
+                return
+            _write_evaluator(db, evaluator)
+            _insert_evaluator_version(db, published)
 
     def save_evaluator_with_draft(
         self,

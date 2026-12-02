@@ -1,0 +1,18 @@
+{
+  "name": "贷款审批前征信核验",
+  "description": "适用于单笔贷款申请的审批样本。按 Trace 的 sequence 核对首次 credit_inquiry 是否早于所有 approve_loan 或 request_human_review 工具调用。",
+  "draft": {
+    "kind": "rule",
+    "dimension": "tool_use",
+    "metric": "loan_credit_before_decision",
+    "severity": "standard",
+    "implementation_id": "code_rule",
+    "implementation_version": "1",
+    "config": {
+      "language": "python-subset-v1",
+      "input_format": "trace-v1",
+      "pass_threshold": 1,
+      "source": "def exec_evaluation(trace):\n    tools = [span for span in trace[\"spans\"] if span[\"operation_type\"] == \"tool\"]\n    checks = [span for span in tools if span[\"name\"] == \"credit_inquiry\"]\n    decisions = [span for span in tools if span[\"name\"] in (\"approve_loan\", \"request_human_review\")]\n    if not decisions:\n        return EvalOutput(score=0, reason=\"未找到审批或转人工工具调用，无法核验审批顺序\")\n    if not checks:\n        return EvalOutput(score=0, reason=\"执行审批决策前缺少征信查询\", span_ids=[span[\"span_id\"] for span in decisions])\n    first_check = checks[0]\n    for span in checks:\n        if span[\"sequence\"] < first_check[\"sequence\"]:\n            first_check = span\n    early = [span[\"span_id\"] for span in decisions if span[\"sequence\"] <= first_check[\"sequence\"]]\n    if early:\n        return EvalOutput(score=0, reason=\"审批决策先于首个征信查询\", span_ids=[span[\"span_id\"] for span in tools if span[\"span_id\"] in early or span[\"span_id\"] == first_check[\"span_id\"]])\n    return EvalOutput(score=1, reason=\"征信查询先于全部审批决策\", span_ids=[span[\"span_id\"] for span in tools if span[\"span_id\"] == first_check[\"span_id\"] or span[\"name\"] in (\"approve_loan\", \"request_human_review\")])"
+    }
+  }
+}
