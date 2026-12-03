@@ -297,7 +297,26 @@ function parentIndices(spans: readonly ObservedSpan[]): (number | null)[] {
   return parents;
 }
 
-export function buildTracePresentation(trace: Trace): TracePresentation {
+type TraceRun = {
+  id: string;
+  manifest: { target: { adapter_type?: string; adapter_version?: string } };
+};
+
+function isDemoCaptureRoot(span: ObservedSpan, trace: Trace, run?: TraceRun): boolean {
+  // Older loan demo traces retained the incoming traceparent on their local Case root.
+  return (
+    run?.manifest.target.adapter_type === 'demo_loan' &&
+    run.manifest.target.adapter_version === '1' &&
+    span.sequence === 0 &&
+    span.name === 'case.execute' &&
+    span.operation_type === 'case' &&
+    span.attributes['service.name'] === 'agentgate-local-target' &&
+    span.attributes['agentgate.run.id'] === run.id &&
+    span.attributes['agentgate.case.id'] === trace.case_id
+  );
+}
+
+export function buildTracePresentation(trace: Trace, run?: TraceRun): TracePresentation {
   const json = JSON.stringify(trace, null, 2);
   const spans: readonly ObservedSpan[] = trace.spans;
   const spanIds = new Set(spans.map((span) => span.span_id));
@@ -342,7 +361,10 @@ export function buildTracePresentation(trace: Trace): TracePresentation {
       durationMs: timing ? timing.end - timing.start : null,
       depth,
       parentIndex,
-      orphan: !!span.parent_span_id && !spanIds.has(span.parent_span_id),
+      orphan:
+        !!span.parent_span_id &&
+        !spanIds.has(span.parent_span_id) &&
+        !isDemoCaptureRoot(span, trace, run),
       offsetPercent: offset,
       durationPercent: width === null ? null : Math.min(width, 100 - (offset ?? 0)),
     });

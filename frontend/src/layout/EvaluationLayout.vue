@@ -76,7 +76,6 @@ const navigation = [
 }
 .shell {
   max-width: calc(var(--task-content-max) + var(--desktop-sidebar-width));
-  margin-inline: auto;
 }
 .revision-app .sidebar {
   width: var(--desktop-sidebar-width);

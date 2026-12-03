@@ -8,9 +8,10 @@ from agentgate.domain import Evaluator, EvaluatorDraft
 
 
 def ensure_loan_evaluators(manager: EvaluatorManagement) -> dict[str, str]:
-    records = json.loads(
-        files("agentgate.demo").joinpath("loan-core-evaluators.json").read_text(encoding="utf-8")
-    )
+    assets = files("agentgate.demo")
+    records = json.loads(assets.joinpath("loan-core-evaluators.json").read_text(encoding="utf-8"))
+    review_rule = assets.joinpath("loan-high-risk-review-evaluator.json")
+    records.append(json.loads(review_rule.read_text(encoding="utf-8")))
     model = None
     if any(e.id == "answer-quality" for e in manager.list_evaluators()):
         model = manager.get_version("answer-quality", "1").config.to_dict()["model"]
@@ -30,7 +31,7 @@ def ensure_loan_evaluators(manager: EvaluatorManagement) -> dict[str, str]:
         evaluator = Evaluator(
             id=identity,
             name=record["name"],
-            description="工程自带贷款专项评估器；使用本机配置的模型。",
+            description=record.get("description", "工程自带贷款专项评估器；使用本机配置的模型。"),
         )
         draft = EvaluatorDraft(evaluator_id=identity, **definition)
         manager.repository.save_evaluator_with_draft(evaluator, draft)

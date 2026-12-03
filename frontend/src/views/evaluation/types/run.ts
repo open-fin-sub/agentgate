@@ -25,6 +25,7 @@ export interface EvaluationRun {
     }[];
     target: {
       adapter_type?: string;
+      adapter_version?: string;
       invocation_config?: Record<string, unknown>;
       descriptor_sha256: string;
       display_name: string;

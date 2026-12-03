@@ -80,6 +80,44 @@ test('缺失父节点、自环和多节点循环', () => {
   assert.equal(result.nodes.find((n) => n.id === 'self').orphan, false);
   assert.equal(result.nodes.filter((n) => n.parentIndex === null).length, 3);
 });
+test('历史 Demo 的采集入口可识别，内部断链和其他来源仍标记为缺少父节点', () => {
+  const run = {
+    id: 'run-a',
+    manifest: { target: { adapter_type: 'demo_loan', adapter_version: '1' } },
+  };
+  const input = trace([
+    span('root', 'upstream', 0, {
+      name: 'case.execute',
+      operation_type: 'case',
+      attributes: {
+        'service.name': 'agentgate-local-target',
+        'agentgate.run.id': run.id,
+        'agentgate.case.id': 'case',
+      },
+    }),
+    span('turn', 'root', 1),
+    span('tool', 'missing', 2),
+  ]);
+  const result = build(input, run);
+  verify(input, result);
+  assert.deepEqual(
+    result.nodes.map((node) => [node.id, node.parentIndex, node.orphan]),
+    [
+      ['root', null, false],
+      ['turn', 0, false],
+      ['tool', null, true],
+    ],
+  );
+  assert.equal(build(input).nodes[0].orphan, true);
+  assert.equal(build(input, { ...run, id: 'run-b' }).nodes[0].orphan, true);
+  for (const adapter of ['inbank_chatabc', 'inbank_yunxia', 'local_bank', 'trace_sdk_replay']) {
+    const source = {
+      ...run,
+      manifest: { target: { adapter_type: adapter, adapter_version: '1' } },
+    };
+    assert.equal(build(input, source).nodes[0].orphan, true);
+  }
+});
 test('同级同 sequence 保留原顺序', () => {
   const input = trace([span('p', null, 8), span('b', 'p', 1), span('a', 'p', 1)]);
   const result = build(input);

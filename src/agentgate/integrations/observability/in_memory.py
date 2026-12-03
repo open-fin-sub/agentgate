@@ -42,8 +42,10 @@ class InMemoryTraceCapture:
         self,
         request: CaseExecutionRequest,
         result: CaseExecutionResult,
+        *,
+        root_span_id: int | None = None,
     ) -> Trace:
-        """Resolve one completed execution and clear all locally captured spans."""
+        """Resolve a Case, optionally marking its local root at the capture boundary."""
 
         try:
             expected_trace_id = request.traceparent.split("-")[1]
@@ -69,7 +71,9 @@ class InMemoryTraceCapture:
             }
             if execution_ids != {request.execution_id}:
                 raise ValueError("captured Trace does not match Case execution_id")
-            return assemble_trace(tuple(_normalize_sdk_span(span) for span in sdk_spans))
+            return assemble_trace(tuple(
+                _normalize_sdk_span(span, root_span_id) for span in sdk_spans
+            ))
         finally:
             self.clear()
 
@@ -84,7 +88,7 @@ class InMemoryTraceCapture:
         self._provider.shutdown()
 
 
-def _normalize_sdk_span(span: ReadableSpan) -> TraceSpan:
+def _normalize_sdk_span(span: ReadableSpan, root_span_id: int | None) -> TraceSpan:
     context = _require_context(span.context)
     if span.start_time is None or span.end_time is None:
         raise ValueError("captured Span must have start and end timestamps")
@@ -92,6 +96,11 @@ def _normalize_sdk_span(span: ReadableSpan) -> TraceSpan:
         **_plain_attributes(span.resource.attributes),
         **_plain_attributes(span.attributes),
     }
+    parent_id = _parent_span_id(span.parent)
+    if context.span_id == root_span_id and span.parent is not None and span.parent.is_remote:
+        # The dispatch context is upstream of this private Case capture.
+        attributes["agentgate.upstream.parent_span_id"] = parent_id
+        parent_id = None
     events = tuple(
         {
             "name": event.name,
@@ -103,7 +112,7 @@ def _normalize_sdk_span(span: ReadableSpan) -> TraceSpan:
     return normalize_span(
         trace_id=_trace_id(context),
         span_id=f"{context.span_id:016x}",
-        parent_span_id=_parent_span_id(span.parent),
+        parent_span_id=parent_id,
         name=span.name,
         started_at=_timestamp(span.start_time),
         ended_at=_timestamp(span.end_time),

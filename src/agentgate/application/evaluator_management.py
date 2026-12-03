@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from agentgate.run.events import RunEventRecorder
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from importlib.resources import files
 from types import MappingProxyType
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4, uuid5
 
 from agentgate.domain import (
     Case,
@@ -140,6 +142,38 @@ class EvaluatorManagement:
     @property
     def default_specs(self) -> tuple[EvaluatorSpec, ...]:
         return self._builtin_specs
+
+    def ensure_bank_credit_rule(self) -> None:
+        info = get_user_info()
+        if info is None:
+            return
+        team_id = info.user_team_id
+        # The original evaluator belongs to the default space. Other teams own independent copies.
+        original_id = UUID("aef545d6-ee52-4856-8fe5-57c7979e0558")
+        identity = str(uuid5(original_id, team_id) if team_id else original_id)
+        if self.repository.get_evaluator(identity, user_team_id=team_id) is not None:
+            return
+
+        resource = files("agentgate.evaluator.rule").joinpath("loan-credit-before-decision.json")
+        rule = json.loads(resource.read_text(encoding="utf-8"))
+        names = {
+            item.name for item in self.repository.list_evaluators(
+                include_disabled=True, user_team_id=team_id
+            )
+        }
+        name = rule["name"]
+        suffix = 1
+        while name in names:
+            name = f'{rule["name"]}（工程示例 {suffix}）'
+            suffix += 1
+        evaluator = Evaluator(
+            id=identity, name=name, description=rule["description"], enabled=True,
+            user_team_id=team_id,
+        )
+        draft = EvaluatorDraft(evaluator_id=identity, user_team_id=team_id, **rule["draft"])
+        published = build_evaluator_publication(evaluator, draft, 1)
+        self._validate_supported_spec(published)
+        self.repository.ensure_published_evaluator(evaluator, published)
 
     def list_evaluators(
         self,

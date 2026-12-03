@@ -14,7 +14,7 @@ import {
   Timer,
   Tools,
 } from '@element-plus/icons-vue';
-import type { Trace } from '../../../api/evaluations';
+import type { EvaluationRun, Trace } from '../../../api/evaluations';
 import {
   buildTracePresentation,
   formatTraceEvidence,
@@ -23,11 +23,11 @@ import {
   type TraceSummaryContext,
 } from '../utils/trace-presentation';
 
-const props = defineProps<{ trace: Trace } & TraceSummaryContext>();
+const props = defineProps<{ trace: Trace; run?: EvaluationRun } & TraceSummaryContext>();
 const simulated = computed(() =>
   props.trace.spans.some((span) => span.attributes['platform.simulated'] === true),
 );
-const presentation = computed(() => buildTracePresentation(props.trace));
+const presentation = computed(() => buildTracePresentation(props.trace, props.run));
 const summary = computed(() => summarizeTrace(props.trace, props));
 const selectedId = ref<string | null>(null);
 const expanded = ref(new Set<string>());

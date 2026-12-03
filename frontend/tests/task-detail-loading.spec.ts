@@ -441,11 +441,12 @@ for (const layout of [
       const geometry = await main.evaluate((element) => {
         const box = element.getBoundingClientRect();
         const sidebar = element.previousElementSibling!.getBoundingClientRect();
-        return { width: box.width, left: sidebar.left, right: innerWidth - box.right };
+        return { width: box.width, sidebarLeft: sidebar.left, contentGap: box.left - sidebar.right };
       });
       expect(geometry.width).toBeGreaterThanOrEqual(2000);
       expect(geometry.width).toBeLessThanOrEqual(2200);
-      expect(Math.abs(geometry.left - geometry.right)).toBeLessThanOrEqual(2);
+      expect(geometry.sidebarLeft).toBe(0);
+      expect(geometry.contentGap).toBe(0);
     }
     await name.click();
 

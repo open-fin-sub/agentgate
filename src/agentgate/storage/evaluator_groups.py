@@ -1,4 +1,4 @@
-"""Validation shared by atomic evaluator-group persistence operations."""
+"""Validation shared by atomic evaluator persistence operations."""
 
 from __future__ import annotations
 
@@ -6,6 +6,16 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 from agentgate.domain import Evaluator, EvaluatorDraft, EvaluatorSource, EvaluatorSpec
+
+
+def validate_initial_publication(identity: Evaluator, publication: EvaluatorSpec) -> None:
+    if identity.source != EvaluatorSource.USER or not identity.enabled or identity.archived:
+        raise ValueError("initial publication requires an enabled user Evaluator")
+    if identity.owner_evaluator_id is not None or publication.version != "1":
+        raise ValueError("initial publication requires a standalone Evaluator at version 1")
+    for field in ("id", "name", "user_team_id", "user_id", "user_name"):
+        if getattr(publication, field) != getattr(identity, field):
+            raise ValueError(f"initial Evaluator publication has a different {field}")
 
 
 def validate_identity_update(value: Evaluator, stored: Evaluator | None) -> None:

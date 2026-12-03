@@ -1,7 +1,9 @@
 """Composition roots use the configured database and release their connections."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
@@ -116,3 +118,25 @@ def test_default_factory_uses_sqlite(tmp_path):
         assert repository.list_runs(user_team_id="") == []
     finally:
         repository.close()
+
+def test_mysql_concurrent_first_visits_publish_one_team_rule(mysql_repository, mysql_config, monkeypatch):
+    select_mysql(monkeypatch, mysql_config)
+    headers = {"token": "test-session", "X-Team-Id": "credit-team"}
+    team = headers["X-Team-Id"]
+    barrier = Barrier(2)
+    with TestClient(create_app(dispatcher=RecordingDispatcher())) as client:
+        def first_visit():
+            barrier.wait(timeout=10)
+            response = client.get("/api/evaluators", headers=headers)
+            assert response.status_code == 200, response.text
+            rule, = (e for e in response.json()["data"] if e["name"] == "贷款审批前征信核验")
+            assert rule["source"] == "user" and rule["enabled"] and rule["latest_version"] == "1"
+            return rule["id"]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            visits = [pool.submit(first_visit) for _ in range(2)]
+            first, second = (visit.result(timeout=15) for visit in visits)
+        assert first == second
+        versions = mysql_repository.list_evaluator_versions(first, user_team_id=team)
+        assert [spec.version for spec in versions] == ["1"]
+        assert mysql_repository.get_evaluator(first, user_team_id="other") is None

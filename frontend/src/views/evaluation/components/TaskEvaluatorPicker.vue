@@ -75,6 +75,7 @@ function toggle(id: string, on: boolean) {
         <button
           type="button"
           class="secondary"
+          aria-describedby="evaluator-recommendation-note"
           :disabled="!recommended.length"
           @click="
             select(recommended);
@@ -85,6 +86,9 @@ function toggle(id: string, on: boolean) {
           推荐评估器
         </button>
       </div>
+      <p id="evaluator-recommendation-note" class="recommendation-note">
+        可根据【测评集】内容进行规则评估器推荐。【自建规则评估器】、【LLM评估器】需要手动勾选。
+      </p>
     </header>
     <div class="picker-body" :class="{ 'with-reason': showReason }">
       <section v-for="kind in kinds" :key="kind">
@@ -202,6 +206,11 @@ function toggle(id: string, on: boolean) {
 }
 .task-picker .actions {
   flex-wrap: wrap;
+}
+.recommendation-note {
+  flex-basis: 100%;
+  margin: 0;
+  text-align: end;
 }
 .picker-body {
   display: grid;
@@ -327,6 +336,9 @@ function toggle(id: string, on: boolean) {
   padding: 16px;
   background: #f6f9fd;
   min-width: 0;
+}
+.picker-body aside,
+.recommendation-note {
   font-size: 12px;
   line-height: 1.8;
 }
