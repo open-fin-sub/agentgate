@@ -543,6 +543,235 @@ test('rule catalog opens custom and template creation and existing rule details'
   await expect(templates.getByRole('button', { name: /自定义创建 LLM 评估器/ })).toBeVisible();
 });
 
+for (const mode of ['external', 'inbank'] as const) {
+  test(`rule trace version selection skips empty branches in ${mode} mode`, async ({ page }) => {
+    const adapter_type = mode === 'external' ? 'agent_platform_mock' : 'inbank_chatabc';
+    const plain = { adapter_type, target_id: 'plain', name: '普通智能体', branch: '', version: 'v1' };
+    const branched = { adapter_type, target_id: 'branching', name: '分支智能体' };
+    const targets = [
+      { ...plain, source_id: 'source-a' },
+      { ...plain, source_id: 'source-b' },
+      { ...branched, source_id: 'source-main', branch: 'main', version: 'v2' },
+      { ...branched, source_id: 'source-dev', branch: 'dev', version: 'v3' },
+    ];
+    const ok = (data: unknown) => ({ code: '0', message: '查询成功', data });
+    await page.route('**/api/evaluators/code/trace-targets?**', (route) =>
+      route.fulfill({
+        json: ok({
+          items: new URL(route.request().url()).searchParams.get('mode') === mode ? targets : [],
+          has_more: false,
+        }),
+      }),
+    );
+    await page.route('**/api/evaluators/code/traces?**', (route) =>
+      route.fulfill({ json: ok({ items: [], has_more: false }) }),
+    );
+    await page.goto('/agentgate/#/welcome');
+    if (mode === 'inbank') {
+      await page.route('**/web/ops/team/getTeamRole**', (route) =>
+        route.fulfill({
+          json: ok({ records: [], total: 0, current: 1, size: 300, pages: 1 }),
+        }),
+      );
+      await page.getByLabel('请输入行内用户token').fill('bank-test-token');
+      await page.getByRole('button', { name: '行内Login' }).click();
+      await page.getByRole('button', { name: '确认', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: '行外Login' }).click();
+    }
+    await page.getByRole('link', { name: '评估器', exact: true }).click();
+    await page.getByRole('button', { name: /新建规则评估器/ }).click();
+    await page.getByRole('button', { name: /自定义创建规则评估器/ }).click();
+    const form = page.getByRole('dialog', { name: '新建规则评估器', exact: true });
+    const agent = form.getByLabel('Trace 智能体', { exact: true });
+    const branch = form.getByLabel('Trace 分支');
+    const version = form.getByLabel('Trace 智能体版本');
+    async function selectVersion(label: string) {
+      const pending = page.waitForRequest('**/api/evaluators/code/traces?**');
+      await version.selectOption({ label });
+      return Object.fromEntries(new URL((await pending).url()).searchParams);
+    }
+
+    await agent.selectOption({ label: '普通智能体 · plain' });
+    await expect(branch).toBeDisabled();
+    await expect(branch.locator('option:checked')).toHaveText('无智能体分支');
+    await expect(version).toBeEnabled();
+    expect(await selectVersion('v1 · source-b')).toMatchObject({
+      mode, source_id: 'source-b', target_id: 'plain', version: 'v1',
+    });
+
+    await agent.selectOption({ label: '分支智能体 · branching' });
+    await expect(branch).toBeEnabled();
+    await expect(version).toBeDisabled();
+    await branch.selectOption({ label: 'dev' });
+    await expect(version.getByRole('option', { name: 'v2', exact: true })).toHaveCount(0);
+    expect(await selectVersion('v3')).toMatchObject({
+      mode, source_id: 'source-dev', target_id: 'branching', version: 'v3',
+    });
+  });
+}
+
+for (const state of ['draft', 'published', 'published-with-draft', 'native-rule'] as const) {
+  test(`custom rule template copies the saved ${state} definition independently`, async ({
+    page,
+    request,
+  }) => {
+    const originalName = `审核规则 ${state}`;
+    const description = '复用审核逻辑和阈值';
+    const definition = {
+      kind: 'rule',
+      dimension: 'answer',
+      severity: 'blocking',
+      metric: `review_${state.replaceAll('-', '_')}`,
+      implementation_id: state === 'native-rule' ? 'required_tool' : 'code_rule',
+      implementation_version: '1',
+      config:
+        state === 'native-rule'
+          ? {}
+          : {
+              language: 'python-subset-v1',
+              pass_threshold: 0.65,
+              source: 'def exec_evaluation(turn_data):\n    return EvalOutput(score=1, reason="人工审核")',
+            },
+      children: [],
+      combination: null,
+    };
+    const created = await request.post('/api/evaluators', {
+      data: { name: originalName, description, draft: definition },
+    });
+    expect(created.ok(), await created.text()).toBeTruthy();
+    const id = (await created.json()).data.evaluator.id;
+    const path = '/api/evaluators/' + id;
+    if (state === 'published' || state === 'published-with-draft') {
+      const published = await request.post(path + '/drafts/publish');
+      expect(published.ok(), await published.text()).toBeTruthy();
+    }
+    if (state === 'published-with-draft') {
+      const draft = await request.post(path + '/drafts', { data: {} });
+      expect(draft.ok(), await draft.text()).toBeTruthy();
+      const updated = await request.put(path + '/drafts/current', {
+        data: {
+          ...definition,
+          config: {
+            ...definition.config,
+            input_format: 'trace-v1',
+            pass_threshold: 0.9,
+            source: 'def exec_evaluation(trace):\n    return EvalOutput(score=0.8, reason="新版草稿")',
+          },
+        },
+      });
+      expect(updated.ok(), await updated.text()).toBeTruthy();
+    }
+    const original = (await (await request.get(path)).json()).data;
+    const expected = state === 'published' ? original.latest : original.draft;
+
+    await page.goto('/agentgate/#/welcome');
+    await page.getByRole('button', { name: '行外Login' }).click();
+    await page.getByRole('link', { name: '评估器', exact: true }).click();
+    await page.getByRole('button', { name: /新建规则评估器/ }).click();
+    const templates = page.getByRole('dialog', { name: '评估器模板', exact: true });
+    await templates.getByLabel('搜索评估器模板').fill(originalName);
+    const card = templates.getByRole('article').filter({
+      has: page.getByRole('heading', { name: originalName, exact: true }),
+    });
+    await expect(card.getByText('自建模板', { exact: true })).toBeVisible();
+    await card.getByRole('button', { name: '使用此模板创建', exact: true }).click();
+    const form = page.getByRole('dialog', { name: '新建规则评估器', exact: true });
+    const name = form.getByLabel('规则评估器名称');
+    await expect(name).toHaveValue(/副本/);
+    await expect(form.getByLabel('规则评估器描述')).toHaveValue(description);
+    const code = form.getByRole('textbox', { name: '评估代码', exact: true });
+    if (state === 'native-rule') {
+      await expect(form.getByText(/规则实现.*required_tool/)).toBeVisible();
+      await expect(code).toHaveCount(0);
+    } else {
+      await expect(code).toContainText(state === 'published-with-draft' ? '新版草稿' : '人工审核');
+    }
+    const copyName = await name.inputValue();
+    const saved = page.waitForResponse(
+      (result) => result.url().endsWith('/api/evaluators') && result.request().method() === 'POST',
+    );
+    await form.getByRole('button', { name: '保存草稿', exact: true }).click();
+    const response = await saved;
+    expect(response.ok(), await response.text()).toBeTruthy();
+    const copy = (await response.json()).data;
+    expect(copy.evaluator.name).toBe(copyName);
+    expect(copy.evaluator.id).not.toBe(id);
+    expect(copy.draft.metric).not.toBe(expected.metric);
+    expect(copy.draft).toMatchObject({
+      dimension: expected.dimension,
+      severity: expected.severity,
+      implementation_id: expected.implementation_id,
+      implementation_version: expected.implementation_version,
+    });
+    expect(copy.draft.config).toEqual(expected.config);
+    expect((await (await request.get(path)).json()).data).toEqual(original);
+  });
+}
+
+test('custom rule template list follows the active team space', async ({ page }) => {
+  const records = [
+    { teamId: 'red', teamName: '红队' },
+    { teamId: 'blue', teamName: '蓝队' },
+  ];
+  await page.route('**/web/ops/team/getTeamRole**', (route) =>
+    route.fulfill({
+      json: {
+        code: '0', message: '成功', data: { records, total: 2, size: 300, current: 1, pages: 1 },
+      },
+    }),
+  );
+  async function openTeamTemplates(team: (typeof records)[number]) {
+    await page.getByLabel('请输入行内用户token').fill('test-team-token');
+    await page.getByRole('button', { name: '行内Login' }).click();
+    await page.getByRole('combobox', { name: '个人/团队空间' }).press('Enter');
+    await page.getByRole('option', { name: team.teamName + ' · ' + team.teamId }).click();
+    await page.getByRole('button', { name: '确认', exact: true }).click();
+    await page.getByRole('link', { name: '评估器', exact: true }).click();
+    await page.getByRole('button', { name: /新建规则评估器/ }).click();
+  }
+  await page.goto('/agentgate/#/welcome');
+  await openTeamTemplates(records[0]);
+  const templates = page.getByRole('dialog', { name: '评估器模板', exact: true });
+  await templates.getByRole('button', { name: /自定义创建规则评估器/ }).click();
+  const form = page.getByRole('dialog', { name: '新建规则评估器', exact: true });
+  const ruleName = '红队工具审核规则';
+  await form.getByLabel('规则评估器名称').fill(ruleName);
+  await form.getByRole('button', { name: '保存草稿', exact: true }).click();
+  await expect(form.getByRole('button', { name: '发布并启用', exact: true })).toBeEnabled();
+  await form.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: /新建规则评估器/ }).click();
+  const sidebar = templates.locator('.rule-template-sidebar');
+  const custom = sidebar.getByRole('button', { name: '自建模板', exact: true });
+  const builtin = sidebar.getByRole('button', { name: '预置模板', exact: true });
+  const ownRule = templates.getByRole('heading', { name: ruleName, exact: true });
+  const creditRule = templates.getByRole('heading', { name: '贷款审批前征信核验', exact: true });
+  const presetRule = templates.getByRole('heading', { name: '最终输出', exact: true });
+  await expect(custom).toBeVisible();
+  await expect(builtin).toBeVisible();
+  await expect(ownRule).toBeVisible();
+  await expect(presetRule).toBeVisible();
+  await custom.click();
+  await expect(ownRule).toBeVisible();
+  await expect(creditRule).toBeVisible();
+  await expect(templates.getByRole('article').getByText('预置模板', { exact: true })).toHaveCount(0);
+  await builtin.click();
+  await expect(presetRule).toBeVisible();
+  await expect(templates.getByRole('article').getByText('自建模板', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(templates).toBeHidden();
+  await page.getByRole('button', { name: '登出 Logout' }).click();
+  await page.getByRole('button', { name: '确认登出' }).click();
+  await openTeamTemplates(records[1]);
+  const search = templates.getByLabel('搜索评估器模板');
+  await search.fill(ruleName);
+  await expect(templates.getByText('没有匹配的模板，请调整搜索。')).toBeVisible();
+  await search.fill('');
+  await custom.click();
+  await expect(creditRule).toBeVisible();
+  await expect(ownRule).toHaveCount(0);
+});
+
 test('rule catalog uses Chinese preset names and hides Policy without changing API identities or custom names', async ({
   page,
   request,

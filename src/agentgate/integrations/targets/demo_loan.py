@@ -86,9 +86,9 @@ class DemoLoanTargetAdapter:
     def _execute(self, request: CaseExecutionRequest) -> CaseExecutionResult:
         capture = InMemoryTraceCapture()
         try:
-            self._execute_case(request, capture)
+            case_root_span_id = self._execute_case(request, capture)
             result = CaseExecutionResult(request.execution_id, request.traceparent.split("-")[1])
-            trace = capture.resolve(request, result)
+            trace = capture.resolve(request, result, root_span_id=case_root_span_id)
             return CaseExecutionResult(request.execution_id, result.trace_id, trace)
         finally:
             capture.shutdown()
@@ -138,7 +138,7 @@ class DemoLoanTargetAdapter:
         if self._pool is not None:
             self._pool.shutdown(wait=True, cancel_futures=True)
 
-    def _execute_case(self, request: CaseExecutionRequest, capture: InMemoryTraceCapture) -> None:
+    def _execute_case(self, request: CaseExecutionRequest, capture: InMemoryTraceCapture) -> int:
         tracer = capture.get_tracer("agentgate.demo.loan_adapter", self.adapter_version)
         parent = TraceContextTextMapPropagator().extract({"traceparent": request.traceparent})
         root_attributes = {
@@ -185,6 +185,7 @@ class DemoLoanTargetAdapter:
             case_span.set_attribute("agentgate.trace.complete", True)
             case_span.set_attribute("agentgate.final.output", canonical_json(final_output))
             case_span.set_attribute("agentgate.final.state", canonical_json(final_state))
+        return case_span.get_span_context().span_id
 
     def _validate_request(self, request: CaseExecutionRequest) -> None:
         if request.target.ref.target_type is not TargetType.AGENT:

@@ -77,6 +77,12 @@ const codeOpen = ref(false),
   initialRulePreset = ref<EvaluatorSummary>();
 const ruleTemplatesOpen = ref(false),
   ruleTemplateQuery = ref('');
+const templateSources = [
+  { id: 'all', label: '全部模板' },
+  { id: 'user', label: '自建模板' },
+  { id: 'builtin', label: '预置模板' },
+] as const;
+const templateSource = ref<(typeof templateSources)[number]['id']>('all');
 const design = ref<EvaluatorDesign | null>(null),
   detail = ref<EvaluatorDetail | null>(null),
   definition = ref<Definition | null>(null);
@@ -130,19 +136,34 @@ function hiddenEvaluator(evaluator: EvaluatorSummary) {
     (evaluator.source === 'builtin' && evaluator.implementation_id === 'policy_compliance')
   );
 }
-const rulePresets = computed(() =>
+const ruleTemplates = computed(() =>
   evaluatorCatalog.value
-    .filter(
-      (e) => e.source === 'builtin' && e.kind === 'rule' && e.latest_version && !hiddenEvaluator(e),
-    )
+    .filter((e) => {
+      if (hiddenEvaluator(e)) return false;
+      if (e.source === 'builtin') return e.kind === 'rule' && !!e.latest_version;
+      const detail = evaluatorDetails.value[e.id];
+      const identity = detail?.evaluator ?? e;
+      if (identity.source !== 'user' || identity.archived || identity.owner_evaluator_id)
+        return false;
+      return detail
+        ? (detail.draft ?? detail.latest)?.kind === 'rule'
+        : e.kind === 'rule' && (e.has_draft || !!e.latest_version);
+    })
     .map((e) => ({ ...e, name: displayName(e) })),
 );
+function ruleTemplateDescription(template: EvaluatorSummary) {
+  if (template.source === 'builtin')
+    return evaluatorScenarios[template.implementation_id] ?? template.description;
+  return template.description;
+}
 const visibleRuleTemplates = computed(() => {
   const keyword = ruleTemplateQuery.value.trim().toLowerCase();
-  return rulePresets.value.filter((preset) =>
-    [preset.name, preset.description, evaluatorScenarios[preset.implementation_id]].some(
-      (text) => text?.toLowerCase().includes(keyword),
-    ),
+  return ruleTemplates.value.filter(
+    (template) =>
+      (templateSource.value === 'all' || template.source === templateSource.value) &&
+      [template.name, template.description, ruleTemplateDescription(template)].some((text) =>
+        text.toLowerCase().includes(keyword),
+      ),
   );
 });
 const entries = computed(() =>
@@ -202,6 +223,7 @@ let openSequence = 0;
 let disposed = false;
 function chooseRuleTemplate() {
   ruleTemplateQuery.value = '';
+  templateSource.value = 'all';
   ruleTemplatesOpen.value = true;
 }
 function createRule(preset?: EvaluatorSummary) {
@@ -1059,9 +1081,17 @@ const templateLabels1: Record<string, string> = {
     @close="ruleTemplatesOpen = false"
   >
     <div class="rule-template-layout">
-      <aside class="rule-template-sidebar">
-        <h3>类型</h3>
-        <span>规则</span>
+      <aside class="rule-template-sidebar" aria-label="模板来源">
+        <h3>模板来源</h3>
+        <button
+          v-for="source in templateSources"
+          :key="source.id"
+          type="button"
+          :aria-pressed="templateSource === source.id"
+          @click="templateSource = source.id"
+        >
+          {{ source.label }}
+        </button>
       </aside>
       <div class="rule-template-main">
         <div class="rule-template-toolbar">
@@ -1078,15 +1108,23 @@ const templateLabels1: Record<string, string> = {
         <p v-if="assetsLoading" role="status">正在读取模板…</p>
         <p v-else-if="assetsError" role="alert" class="asset-error">{{ assetsError }}</p>
         <p v-else-if="!visibleRuleTemplates.length" class="muted">
-          {{ ruleTemplateQuery.trim() ? '没有匹配的模板，请调整搜索。' : '当前没有可用的规则模板。' }}
+          {{
+            ruleTemplateQuery.trim()
+              ? '没有匹配的模板，请调整搜索。'
+              : templateSource === 'user'
+                ? '当前空间暂无自建规则模板。'
+                : '当前没有可用的规则模板。'
+          }}
         </p>
         <div v-else class="rule-template-cards">
-          <article v-for="preset in visibleRuleTemplates" :key="preset.id" class="asset-card">
-            <span class="asset-chip">预置模板</span>
-            <h2>{{ preset.name }}</h2>
-            <p>{{ evaluatorScenarios[preset.implementation_id] ?? preset.description }}</p>
+          <article v-for="template in visibleRuleTemplates" :key="template.id" class="asset-card">
+            <span class="asset-chip">{{
+              template.source === 'user' ? '自建模板' : '预置模板'
+            }}</span>
+            <h2>{{ template.name }}</h2>
+            <p>{{ ruleTemplateDescription(template) }}</p>
             <div class="asset-card-actions">
-              <button type="button" class="asset-primary" @click="createRule(preset)">
+              <button type="button" class="asset-primary" @click="createRule(template)">
                 使用此模板创建
               </button>
             </div>
@@ -1129,11 +1167,19 @@ const templateLabels1: Record<string, string> = {
 .rule-template-sidebar h3 {
   margin: 6px 0 18px;
 }
-.rule-template-sidebar span {
+.rule-template-sidebar button {
   display: block;
+  width: 100%;
   padding: 10px;
   text-align: center;
   border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.rule-template-sidebar button:hover,
+.rule-template-sidebar button[aria-pressed='true'] {
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
 }
@@ -1162,7 +1208,17 @@ const templateLabels1: Record<string, string> = {
     grid-template-columns: minmax(0, 1fr);
   }
   .rule-template-sidebar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+  }
+  .rule-template-sidebar h3 {
     display: none;
+  }
+  .rule-template-sidebar button {
+    width: auto;
   }
   .rule-template-main {
     padding-inline-start: 0;

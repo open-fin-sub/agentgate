@@ -838,6 +838,7 @@ watch(sampleId, () => {
           v-if="trace"
           :key="trace.trace_id + ':' + sample.id"
           :trace="trace"
+          :run="data?.run"
           :agent-name="manifest?.target?.display_name"
           :resource-usage="resourceRunId === id ? resourceItems[sample.id] : undefined"
           :expected-turn-ids="traceTurnIds"
