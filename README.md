@@ -43,12 +43,13 @@ bash scripts/start-bank-integration.sh
 
 端口占用会退出，不会关闭别人的服务。可用 `bash scripts/start-bank-integration.sh --port-offset 1000` 同时偏移全部端口。前端独立开发的默认端口是 5198、代理 8098；完整启动器会显式设置为上表端口。启动器统一使用自己启动的 Redis，不使用 `.env` 中的远程 Redis 地址。
 
-配置可放在仓库外：`AGENTGATE_MODEL_ENV_FILE=/absolute/path/private.env bash scripts/start-bank-integration.sh`。仅查看页面及规则配置而不执行真实贷款测评时，可以用 `.venv/bin/python scripts/start-integration.py --no-browser`；不配置 Judge 时仅初始化专项路径规则。
+配置可放在仓库外：`AGENTGATE_MODEL_ENV_FILE=/absolute/path/private.env bash scripts/start-bank-integration.sh`。未配置裁判模型时，可用 `.venv/bin/python scripts/start-integration.py --no-browser` 启动本地工作台，查看执行路径规则和高风险贷款人工复核规则。
 
 ## 下载后自带哪些数据
 
 - **3 套核心专项测评集**：v3，每套 12 个样本、14 轮，共 36 个样本、42 轮。分别检查工具与审批分支、完整工作流路径、Skill 路由与实际调用。
 - **7 个专项评估器**：1 个执行路径规则、3 个 LLM、3 个规则＋LLM。完整模型配置存在时，启动器自动发布，使用接收方自己的模型；已有配置和用户编辑不会被覆盖。
+- **1 个自建规则评估器**。行外登录后，在“评估器”中搜索 **高风险贷款人工复核一致性（验收 1202）** 即可查看已发布、已启用的 v1。新建测评任务时，选择“高风险贷款策略评估”v1 的“高风险申请需要人工复核”样本。规则检查是否调用人工复核工具、是否同时调用直接批准工具，以及最终状态是否为待复核。使用本地 Loan Agent 的 `loan-agent-v2-fixed` 会通过，`loan-agent-v1-risky` 会失败。这两个示例均可在没有模型密钥时验证。[自建规则定义](src/agentgate/demo/loan-high-risk-review-evaluator.json)
 - **9 个历史验收任务的结果快照**：旧 v2、DeepSeek v4 Pro，72 次样本执行，67 通过、5 失败。打开 [历史报告](examples/loan-core/history/index.html)，或查看 [JSON 和说明](examples/loan-core/README.md)。历史文件不会伪装成本机新执行的任务。
 
 在页面“测评集”搜索“核心专项”，新建任务即可选择专项评估器。也可一次创建三种智能体 × 三种评估方式共 9 个新任务（会真实调用模型并产生费用）：
@@ -63,11 +64,15 @@ bash scripts/start-bank-integration.sh
 
 ## 数据保存和备份
 
-测评集/评估器定义在 `src/agentgate/demo/loan-core-*.json`，历史只读报告在 `examples/loan-core/history/`，随源码分发。运行后新建数据默认存储在 `runtime/agentgate.db`；贷款业务数据库、SDK 轨迹在 `runtime/bank-agents/`。智能体通过认证HTTP上传JSONL事件及模型请求附件；Trace Server独立保存到 `runtime/trace-server/received/`，查询不读取发送端目录。
+随源码分发的贷款测评集和评估器定义存放在 [演示数据目录](src/agentgate/demo/)，历史只读报告在 `examples/loan-core/history/`。运行后新建数据默认存储在 `runtime/agentgate.db`；贷款业务数据库、SDK 轨迹在 `runtime/bank-agents/`。智能体通过认证HTTP上传JSONL事件及模型请求附件；Trace Server独立保存到 `runtime/trace-server/received/`，查询不读取发送端目录。
 
 启动器首次生成 `runtime/credential.key`（仅当前用户可读），API 和 Worker 共享用于加密密钥库；若手动指定 `AGENTGATE_API_KEY_ENCRYPTION_KEY`，请自己保存该值。备份前停止服务，完整备份 `runtime/` 并妥善保管密钥文件；删除运行目录会丢失本机新增数据，种子文件不能还原个人修改。`.env`、`runtime/` 和模型密钥不提交 Git。
 
 ## 行内与行外
+
+行内登录后，进入 **评估器 → 规则评估**，搜索 **贷款审批前征信核验**。个人空间和每个团队空间首次加载评估器列表时，都会获得一份已发布、已启用的自建规则 v1，可以直接加入测评任务。团队可以独立修改、停用或归档自己的规则。再次登录会保留这些操作。此过程使用现有评估器表，无需手工执行初始化 SQL。
+
+这条规则适用于一条样本对应一笔贷款申请的场景。它按 Trace 中的调用序号（`sequence`）检查首次 `credit_inquiry` 是否早于全部 `approve_loan` 或 `request_human_review`。缺少查询、缺少决策或次序颠倒时得 0 分，次序正确时得 1 分。报告中的证据指向实际工具调用。使用其他工具名的智能体，可以在本团队创建草稿、调整工具名并发布新版本。[规则定义](src/agentgate/evaluator/rule/loan-credit-before-decision.json)
 
 默认使用 SQLite/Celery 行外联调；已有 BJS 配置仍使用独立调度进程，不启动 Redis/Celery Worker，已有 MySQL 配置不会被覆盖，也不会初始化本地专项数据。行外目录使用本地 `localAgentDirectory` 和 `local` 令牌；行内使用配置的网关与真实会话令牌。行内部署不使用本地初始化脚本，应按机构环境配置数据库、调度和网关。贷款测试使用 `test-policy-v1`、合成客户，不连接生产征信或放款系统。
 

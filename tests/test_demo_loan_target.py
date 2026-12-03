@@ -57,6 +57,15 @@ def test_adapter_executes_fixed_agent_with_real_otel_trace() -> None:
     trace = resolve_demo_trace(value, result)
 
     assert adapter.get_status(handle) is CaseExecutionStatus.COMPLETED
+    assert trace.trace_id == result.trace_id == value.traceparent.split("-")[1]
+    roots = [span for span in trace.spans if span.parent_span_id is None]
+    assert [span.name for span in roots] == ["case.execute"]
+    root = roots[0]
+    assert root.attributes["agentgate.upstream.parent_span_id"] == value.traceparent.split("-")[2]
+    span_ids = {span.span_id for span in trace.spans}
+    assert all(span.parent_span_id in span_ids for span in trace.spans if span is not root)
+    turn = next(span for span in trace.spans if span.name == "turn.execute")
+    assert turn.parent_span_id == root.span_id
     assert trace.final_state["status"] == "pending_review"
     assert state_store["A-100"]["human_review"] is True
     tool_names = [span.name for span in trace.for_turn("turn-1").spans

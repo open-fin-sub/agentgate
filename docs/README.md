@@ -1,5 +1,9 @@
 # AgentGate Documentation
 
+## 用户使用说明书
+
+[智能体测评中心使用说明书（2026 年 12 月 3 日版）](智能体测评中心使用说明书-1203.html) 可下载后用浏览器离线阅读，操作截图已内嵌在 HTML 文件中。
+
 ## Current Authority
 
 - [Project progress](project-progress.md) is the current implementation checklist and

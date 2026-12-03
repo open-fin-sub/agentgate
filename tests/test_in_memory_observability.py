@@ -10,7 +10,6 @@ from agentgate.domain import Case, CaseTurn, TargetRef, TargetSnapshot, TargetTy
 from agentgate.integrations.observability import InMemoryTraceCapture
 from agentgate.run.target_protocol import CaseExecutionRequest, CaseExecutionResult
 
-
 TRACE_ID = "a" * 32
 
 
@@ -101,6 +100,7 @@ def test_resolve_builds_complete_domain_trace_from_real_sdk_spans() -> None:
     assert trace.run_id == "run-1"
     assert trace.case_id == "case-1"
     assert [span.operation_type for span in trace.spans] == ["case", "turn", "routing"]
+    assert trace.spans[0].parent_span_id == value.traceparent.split("-")[2]
     assert "agentgate.run.id" not in trace.spans[1].attributes
     assert "agentgate.execution.id" not in trace.spans[2].attributes
     assert trace.turn_outcomes["turn-1"]["output"] == {"reply": "approved"}

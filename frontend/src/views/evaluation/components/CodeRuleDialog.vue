@@ -55,6 +55,8 @@ const value = ref<Definition>({
   },
 });
 const readOnly = computed(() => !!historical.value || (!!detail.value && !detail.value.draft));
+const templateReady = ref(!props.initialPreset);
+const showForm = computed(() => templateReady.value && (!props.initialId || !!detail.value));
 function snapshot() {
   return JSON.stringify([name.value, description.value, value.value]);
 }
@@ -73,17 +75,34 @@ async function load(id: string) {
   selectVersion(null);
 }
 async function loadPreset(preset: EvaluatorSummary) {
-  const source = (await api.evaluator(preset.id)).latest;
-  if (!source) throw new Error('该预置评估器没有可用的发布版本，请刷新后重试。');
-  value.value = {
-    ...value.value,
-    dimension: source.dimension,
-    severity: source.severity,
-    config: { ...value.value.config, source: traceBuiltinRuleCode([source.implementation_id]) },
-  };
-  name.value = preset.name;
-  description.value = preset.description;
+  const template = await api.evaluator(preset.id);
+  const { evaluator } = template;
+  const custom = evaluator.source === 'user';
+  const source = custom ? (template.draft ?? template.latest) : template.latest;
+  if (source?.kind !== 'rule' || evaluator.archived || evaluator.owner_evaluator_id)
+    throw new Error('该规则模板已不可用，请重新选择。');
+  if (custom) {
+    value.value = {
+      ...value.value,
+      dimension: source.dimension,
+      severity: source.severity,
+      implementation_id: source.implementation_id,
+      implementation_version: source.implementation_version,
+      config: structuredClone(source.config),
+    };
+    name.value = evaluator.name.slice(0, 124) + '（副本）';
+  } else {
+    value.value = {
+      ...value.value,
+      dimension: source.dimension,
+      severity: source.severity,
+      config: { ...value.value.config, source: traceBuiltinRuleCode([source.implementation_id]) },
+    };
+    name.value = preset.name;
+  }
+  description.value = evaluator.description;
   baseline.value = snapshot();
+  templateReady.value = true;
 }
 async function action(work: () => Promise<void>) {
   if (busy.value) return;
@@ -210,7 +229,7 @@ onUnmounted(() => {
     :show-close="!busy"
   >
     <p v-if="error" role="alert" class="notice error">{{ error }}</p>
-    <template v-if="!initialId || detail">
+    <template v-if="showForm">
       <EvaluatorTaskHistory
         :evaluator-id="detail?.evaluator.id ?? ''"
         :latest-version="detail?.latest?.version"
@@ -271,18 +290,20 @@ onUnmounted(() => {
               />
             </label>
           </div>
-          <CodeRuleEditor v-model="value" :disabled="readOnly || busy" />
+          <CodeRuleEditor
+            v-if="value.implementation_id === 'code_rule'"
+            v-model="value"
+            :disabled="readOnly || busy"
+          />
+          <p v-else>
+            规则实现：{{ value.implementation_id }} · v{{ value.implementation_version }}
+          </p>
         </fieldset>
       </EvaluatorTaskHistory>
     </template>
     <template #footer>
       <button class="secondary" :disabled="busy" @click="close">关闭</button>
-      <button
-        v-if="(!initialId || detail) && !readOnly"
-        class="secondary"
-        :disabled="busy"
-        @click="save"
-      >
+      <button v-if="showForm && !readOnly" class="secondary" :disabled="busy" @click="save">
         保存草稿
       </button>
       <button

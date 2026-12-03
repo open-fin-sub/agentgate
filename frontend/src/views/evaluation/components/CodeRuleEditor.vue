@@ -30,7 +30,7 @@ const targets = ref<TraceTarget[]>([]),
   traces = ref<TraceChoice[]>([]);
 const agentId = ref(''),
   branchId = ref(''),
-  targetVersion = ref(''),
+  selectedVersionKey = ref(''),
   traceId = ref('');
 const targetLoading = ref(false),
   listLoading = ref(false),
@@ -45,21 +45,22 @@ const moreTargets = ref(false),
 const mode = computed(() => (auth.loginMode === 'external' ? 'external' : 'inbank'));
 const agentKey = (t: TraceTarget) => JSON.stringify([t.adapter_type, t.target_id]);
 const branchKey = (t: TraceTarget) => JSON.stringify([t.source_id, t.branch]);
+const versionKey = (t: TraceTarget) => JSON.stringify([t.source_id, t.version]);
 const agents = computed(() => [...new Map(targets.value.map((t) => [agentKey(t), t])).values()]);
+const agentTargets = computed(() => targets.value.filter((t) => agentKey(t) === agentId.value));
 const branches = computed(() => [
-  ...new Map(
-    targets.value.filter((t) => agentKey(t) === agentId.value).map((t) => [branchKey(t), t]),
-  ).values(),
+  ...new Map(agentTargets.value.map((t) => [branchKey(t), t])).values(),
 ]);
+const hasBranches = computed(() => branches.value.some((t) => t.branch));
 const versions = computed(() => [
   ...new Map(
-    targets.value
-      .filter((t) => agentKey(t) === agentId.value && branchKey(t) === branchId.value)
-      .map((t) => [t.version, t]),
+    agentTargets.value
+      .filter((t) => !hasBranches.value || branchKey(t) === branchId.value)
+      .map((t) => [versionKey(t), t]),
   ).values(),
 ]);
 const selectedTarget = computed(() =>
-  versions.value.find((t) => t.version === targetVersion.value),
+  versions.value.find((t) => versionKey(t) === selectedVersionKey.value),
 );
 const selectedTrace = computed(() => traces.value.find((t) => t.trace_id === traceId.value));
 const testError = ref('');
@@ -134,18 +135,18 @@ async function loadTraces(append = false) {
   }
 }
 onMounted(() => void loadTargets());
-watch(agentId, () => {
+watch([agentId, hasBranches], () => {
   sourceRequest++;
   branchId.value = '';
-  targetVersion.value = '';
+  selectedVersionKey.value = '';
   void loadTraces();
 });
 watch(branchId, () => {
   sourceRequest++;
-  targetVersion.value = '';
+  selectedVersionKey.value = '';
   void loadTraces();
 });
-watch(targetVersion, () => {
+watch(selectedVersionKey, () => {
   sourceRequest++;
   void loadTraces();
 });
@@ -232,7 +233,7 @@ watch(
     listRequest++;
     agentId.value = '';
     branchId.value = '';
-    targetVersion.value = '';
+    selectedVersionKey.value = '';
     traceId.value = '';
     targets.value = [];
     traces.value = [];
@@ -355,29 +356,31 @@ async function validate() {
               v-model="branchId"
               class="input"
               aria-label="Trace 分支"
-              :disabled="traceLoading || !agentId"
+              :disabled="traceLoading || !hasBranches"
             >
-              <option value="">智能体分支</option>
+              <option value="">
+                {{ agentId && !hasBranches ? '无智能体分支' : '智能体分支' }}
+              </option>
               <option v-for="t in branches" :key="branchKey(t)" :value="branchKey(t)">
                 {{ t.branch || '无分支记录' }}
               </option>
             </select>
             <select
-              v-model="targetVersion"
+              v-model="selectedVersionKey"
               class="input"
               aria-label="Trace 智能体版本"
-              :disabled="traceLoading || !branchId"
+              :disabled="traceLoading || !versions.length"
             >
               <option value="">智能体版本</option>
-              <option v-for="t in versions" :key="t.version" :value="t.version">
-                {{ t.version }}
+              <option v-for="t in versions" :key="versionKey(t)" :value="versionKey(t)">
+                {{ t.version }}{{ !hasBranches && branches.length > 1 ? ' · ' + t.source_id : '' }}
               </option>
             </select>
             <select
               v-model="traceId"
               class="input"
               aria-label="Trace 选择"
-              :disabled="traceLoading || !targetVersion"
+              :disabled="traceLoading || !selectedVersionKey"
             >
               <option value="">Trace 选择</option>
               <option v-for="t in traces" :key="t.trace_id" :value="t.trace_id">
@@ -418,7 +421,7 @@ async function validate() {
       <p v-else-if="!targets.length && !traceError" class="muted">
         当前团队及登录模式暂无已保存的 Agent Trace。
       </p>
-      <p v-else-if="targetVersion && !traces.length && !traceError" class="muted">
+      <p v-else-if="selectedVersionKey && !traces.length && !traceError" class="muted">
         该版本暂无可用 Trace。
       </p>
       <p v-if="traceError" role="alert" class="notice error">{{ traceError }}</p>
@@ -557,6 +560,10 @@ async function validate() {
   padding: 6px;
   font-size: 13px;
   text-overflow: ellipsis;
+}
+.trace-selectors .input:disabled {
+  background-color: #f5f7fa;
+  color: #909399;
 }
 .trace-actions {
   display: grid;

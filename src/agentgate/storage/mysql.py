@@ -55,6 +55,7 @@ from agentgate.storage.evaluator_groups import (
     validate_group_draft,
     validate_group_publications,
     validate_identity_update,
+    validate_initial_publication,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -643,6 +644,26 @@ class MySQLRepository:
                 _update(db, s.evaluators, evaluator)
             else:
                 _insert(db, s.evaluators, evaluator)
+
+    def ensure_published_evaluator(self, evaluator: Evaluator, published: EvaluatorSpec) -> None:
+        validate_initial_publication(evaluator, published)
+        with self._transaction() as db:
+            stored = _one(db, s.evaluators, Evaluator, id=evaluator.id)
+            if stored is None:
+                try:
+                    _insert(db, s.evaluators, evaluator)
+                except IntegrityError as exc:
+                    # Under READ COMMITTED a competing insert is visible once its commit wins.
+                    if exc.orig.args[:1] != (1062,):
+                        raise
+                    stored = _one(db, s.evaluators, Evaluator, id=evaluator.id)
+                    if stored is None:
+                        raise
+                else:
+                    _insert(db, s.evaluator_versions, published)
+                    return
+            if stored.user_team_id != evaluator.user_team_id:
+                raise ValueError("Evaluator identity belongs to another team")
 
     def save_evaluator_with_draft(self, evaluator: Evaluator, draft: EvaluatorDraft) -> None:
         if evaluator.source != EvaluatorSource.USER:
