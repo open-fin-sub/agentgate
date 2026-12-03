@@ -2022,8 +2022,10 @@ test('low-score tab excludes the 80-point boundary and missing scores, and prese
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('低分样本');
   await tabs.getByRole('button', { name: '执行结果', exact: true }).click();
-  await expect(page.getByLabel('分数区间', { exact: true })).toHaveValue('');
-  await expect(rows).toHaveCount(4);
+  await expect(page.getByLabel('分数区间', { exact: true })).toHaveValue('high');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: '边界样本输入' }).locator('td').nth(3)).toHaveText('80.0');
+  await expect(rows.filter({ hasText: '高分样本输入' }).locator('td').nth(3)).toHaveText('95.0');
 });
 
 for (const status of ['running', 'failed'] as const) {

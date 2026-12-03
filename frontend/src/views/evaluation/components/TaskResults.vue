@@ -546,8 +546,8 @@ watch(sampleId, () => {
                 <col class="sample-status-column" />
                 <col class="sample-score-column" />
                 <col v-for="c in columns" :key="c.key" />
-                <col style="width: 120px" />
-                <col style="width: 120px" />
+                <col class="sample-resource-column" />
+                <col class="sample-resource-column" />
                 <col class="sample-action-column" />
               </colgroup>
               <thead>
@@ -1019,14 +1019,21 @@ watch(sampleId, () => {
   outline-offset: 2px;
 }
 .sample-table {
-  --sample-input-width: 180px;
-  min-width: calc(530px + var(--sample-input-width) + var(--score-column-count) * 80px);
+  --sample-input-width: clamp(128px, 12cqi, 180px);
+  --sample-resource-width: clamp(80px, 7cqi, 120px);
+  min-width: calc(
+    290px + var(--sample-input-width) + 2 * var(--sample-resource-width) + var(--score-column-count) *
+      72px
+  );
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
 }
 .sample-input-column {
   width: var(--sample-input-width);
+}
+.sample-resource-column {
+  width: var(--sample-resource-width);
 }
 .sample-scene-column {
   width: 80px;
@@ -1282,9 +1289,6 @@ summary {
   }
 }
 @container task-results (max-width: 540px) {
-  .sample-table {
-    --sample-input-width: 128px;
-  }
   .sample-table :is(th, td):last-child {
     inset-inline-end: auto;
     box-shadow: none;
