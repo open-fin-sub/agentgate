@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -13,7 +14,6 @@ from agentgate.domain import (
     ToolArgumentExpectation,
     Trace,
 )
-
 
 _SPAN_ID_PATTERN = re.compile(r"^[0-9a-f]{16}$")
 
@@ -66,6 +66,24 @@ def value_at_path(data: Any, path: str | None) -> Any:
     return current
 
 
+def _output_at_path(output: Mapping[str, Any], path: str | None) -> Any:
+    if path is None:
+        return output
+    root, separator, remaining = path.partition(".")
+    if root == "output" and separator:
+        path = remaining
+    elif root in output:
+        return value_at_path(output, path)
+
+    payload = output.get("output")
+    if isinstance(payload, str) and payload.lstrip().startswith("{"):
+        try:
+            payload = json.loads(payload)
+        except (ValueError, RecursionError):
+            return MISSING
+    return value_at_path(payload, path)
+
+
 def observe_expectation(
     trace: Trace,
     expectation: ObservableExpectation,
@@ -84,7 +102,7 @@ def observe_expectation(
 
     if isinstance(expectation, OutputExpectation):
         return Observation(
-            values=(value_at_path(trace.final_output, expectation.path),),
+            values=(_output_at_path(trace.final_output, expectation.path),),
             span_ids=(None,),
         )
 
