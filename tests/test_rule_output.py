@@ -38,6 +38,30 @@ def resolve_unexpected(_evaluator_id: str):
     raise AssertionError("FinalOutputEvaluator must not resolve dependencies")
 
 
+def test_json_output_uses_existing_comparison_rules() -> None:
+    raw = '{\n  "message": "1 + 1 等于 2。",\n  "status": 1\n}'
+    turn = CaseTurn(
+        id="turn",
+        input={"message": "1 + 1"},
+        expectations=(
+            OutputExpectation(id="text", path="message", condition=Equals(expected="2")),
+            OutputExpectation(
+                id="pattern", path="output.message", condition=MatchesPattern(pattern="2")
+            ),
+            OutputExpectation(id="status", path="status", condition=Equals(expected=1)),
+        ),
+    )
+    evaluation = FinalOutputEvaluator().evaluate(
+        evaluator_spec(), turn, trace({"output": raw}), resolve_unexpected
+    )
+    text, pattern, status = evaluation.checks
+    assert text.actual == pattern.actual == "1 + 1 等于 2。"
+    assert not text.actual_missing
+    assert text.outcome == Outcome.FAIL
+    assert pattern.outcome == status.outcome == Outcome.PASS
+    assert status.actual == 1
+
+
 def test_metadata_and_applicability_are_exact() -> None:
     evaluator = FinalOutputEvaluator()
     output_turn = CaseTurn(

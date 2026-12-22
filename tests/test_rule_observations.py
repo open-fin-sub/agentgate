@@ -16,7 +16,6 @@ from agentgate.evaluator.rule.observations import (
     value_at_path,
 )
 
-
 TRACE_ID = "0" * 32
 
 
@@ -68,6 +67,36 @@ def test_value_at_path_distinguishes_root_null_and_missing() -> None:
     assert value_at_path(data, "answer.value") is MISSING
     with pytest.raises(ValueError, match="nonblank dotted segments"):
         value_at_path(data, "nested..value")
+
+
+@pytest.mark.parametrize(
+    ("output", "path", "expected"),
+    [
+        ({"output": '{"status":1}'}, "output.status", 1),
+        ({"output": '{"status":1}'}, "status", 1),
+        ({"output": {"status": 1}}, "status", 1),
+        ({"output": '{"status":1}', "status": 0}, "status", 0),
+        ({"output": '{"status":1}', "status": None}, "status", None),
+        ({"output": '{"status":null}'}, "status", None),
+        ({"output": '{"data":{"status":1}}'}, "data.status", 1),
+        ({"output": '{"status":1}'}, "output", '{"status":1}'),
+        ({"output": '{"status":1}'}, "output.other", MISSING),
+        ({"output": "普通回答"}, "message", MISSING),
+        ({"output": '{"message":'}, "output.message", MISSING),
+        ({"output": '[{"status":1}]'}, "status", MISSING),
+        ({"output": None}, "output.status", MISSING),
+    ],
+)
+def test_output_paths_preserve_raw_values_and_root_priority(output, path, expected) -> None:
+    record = Trace(trace_id=TRACE_ID, run_id="run", case_id="case", spans=(), final_output=output)
+    expectation = OutputExpectation(path=path, condition=Equals(expected=1))
+
+    assert observe_expectation(record, expectation).values == (expected,)
+    assert record.final_output == output
+
+
+def test_shared_path_lookup_does_not_decode_json_strings() -> None:
+    assert value_at_path({"output": '{"status":1}'}, "output.status") is MISSING
 
 
 def test_state_observation_uses_latest_state_span_by_sequence() -> None:
